@@ -21,6 +21,8 @@ const errorHandler = require('./middleware/errorHandler.js')
 const authRoutes = require('./routes/authRoutes.js')
 const hubRoutes = require('./routes/hubRoutes.js')
 const parcelRoutes = require('./routes/parcelRoutes.js')
+const parcelEventEmitter = require('./events/parcelEvents.js')
+const registerNotificationListener = require('./listeners/notificationListener.js')
 
 dotenv.config()
 
@@ -46,7 +48,8 @@ app.use(express.json())
 // 2.3: CORS configuration - allow frontend origin
 app.use(
   cors({
-    origin: '*', // Allow all origins for examination; restrict in production
+    origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+    credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
@@ -56,6 +59,9 @@ app.use(
 app.use('/api/v1/auth', authRoutes)
 app.use('/api/v1/hubs', hubRoutes)
 app.use('/api/v1/parcels', parcelRoutes)
+
+// 2.5: Register notification listener exactly once
+registerNotificationListener(parcelEventEmitter)
 
 // 2.5: 404 handler - unknown routes (registered AFTER API routes)
 app.use((req, res) => {
@@ -85,6 +91,7 @@ const server = app.listen(port, () => {
   console.log(`   PATCH  /api/v1/hubs/:id`)
   console.log(`   POST   /api/v1/parcels`)
   console.log(`   GET    /api/v1/parcels/my`)
+  console.log(`   GET    /api/v1/parcels/tracking/:trackingId`)
   console.log(`   PATCH  /api/v1/parcels/:id/cancel`)
   console.log(`   PATCH  /api/v1/parcels/:id/status`)
 })

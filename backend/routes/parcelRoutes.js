@@ -10,14 +10,18 @@ const Router = require('express').Router
 const {
   bookParcel,
   getMyParcels,
+  getParcelByTrackingId,
   cancelParcel,
   updateParcelStatus,
 } = require('../controllers/parcelController.js')
+const authGuard = require('../middleware/authGuard.js')
+const authorize = require('../middleware/authorize.js')
+const validateParcel = require('../middleware/validateParcel.js')
 
 const router = Router()
 
-// Book parcel: authGuard + authorize('customer') + validateParcel applied in server.js
-router.post('/', async function (req, res) {
+// Book parcel: validate and authenticate the customer before creating the parcel.
+router.post('/', authGuard, authorize('customer'), validateParcel, async function (req, res) {
   try {
     // Validate required fields before database operations
     if (
@@ -41,8 +45,8 @@ router.post('/', async function (req, res) {
   }
 })
 
-// Get my parcels: authGuard + authorize('customer') applied in server.js
-router.get('/my', async function (req, res) {
+// Get the signed-in customer's parcels.
+router.get('/my', authGuard, authorize('customer'), async function (req, res) {
   try {
     await getMyParcels(req, res)
   } catch (error) {
@@ -54,8 +58,11 @@ router.get('/my', async function (req, res) {
   }
 })
 
-// Cancel own parcel: authGuard applied in server.js (checks owner match)
-router.patch('/:id/cancel', async function (req, res) {
+// Agent lookup by public tracking ID before advancing a parcel's status.
+router.get('/tracking/:trackingId', authGuard, authorize('agent'), getParcelByTrackingId)
+
+// Cancel own parcel: customer auth plus owner check in the controller.
+router.patch('/:id/cancel', authGuard, authorize('customer'), async function (req, res) {
   try {
     await cancelParcel(req, res)
   } catch (error) {
@@ -67,8 +74,8 @@ router.patch('/:id/cancel', async function (req, res) {
   }
 })
 
-// Update parcel status: authGuard + authorize('agent') applied in server.js
-router.patch('/:id/status', async function (req, res) {
+// Update parcel status: agent-only transition.
+router.patch('/:id/status', authGuard, authorize('agent'), async function (req, res) {
   try {
     await updateParcelStatus(req, res)
   } catch (error) {

@@ -21,8 +21,10 @@ const validateParcel = function (req, res, next) {
   // 2. Validate weightKg
   if (req.body.weightKg === undefined || req.body.weightKg === null) {
     errors.push('weightKg is required.')
-  } else if (typeof req.body.weightKg !== 'number' || req.body.weightKg <= 0) {
-    errors.push('weightKg must be a valid positive number.')
+  } else if (typeof req.body.weightKg !== 'number' || !Number.isFinite(req.body.weightKg)) {
+    errors.push('weightKg must be a valid number.')
+  } else if (req.body.weightKg < 0.1 || req.body.weightKg > 30) {
+    errors.push('weightKg must be between 0.1 and 30 kg.')
   }
 
   // 3. Validate serviceType

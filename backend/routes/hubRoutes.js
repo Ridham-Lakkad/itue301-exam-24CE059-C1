@@ -6,16 +6,33 @@
 
 const Router = require('express').Router
 const Hub = require('../models/Hub.js')
+const cache = require('../config/cache.js')
+const authGuard = require('../middleware/authGuard.js')
+const authorize = require('../middleware/authorize.js')
 
 const router = Router()
 
-// Public route: fetch all hubs
+// Public route: fetch all hubs - use cache
 router.get('/', async function (req, res) {
   try {
+    const cachedHubs = cache.get('hubs:all')
+    if (cachedHubs) {
+      // Cache HIT
+      res.set('X-Cache', 'HIT')
+      return res.json({
+        success: true,
+        message: 'Hubs retrieved successfully (from cache).',
+        data: cachedHubs,
+      })
+    }
+    // Cache MISS - fetch from MongoDB
     const hubs = await Hub.find().lean()
+    // Store in cache for 60 seconds
+    cache.set('hubs:all', hubs)
+    res.set('X-Cache', 'MISS')
     return res.json({
       success: true,
-      message: 'Hubs retrieved successfully',
+      message: 'Hubs retrieved successfully.',
       data: hubs,
     })
   } catch (error) {
@@ -29,7 +46,7 @@ router.get('/', async function (req, res) {
 
 // Agent-only route: toggle hub operational status
 // (authGuard + authorize('agent') applied in server.js middleware order)
-router.patch('/:id', async function (req, res) {
+router.patch('/:id', authGuard, authorize('agent'), async function (req, res) {
   try {
     const { id } = req.params
 
@@ -42,7 +59,7 @@ router.patch('/:id', async function (req, res) {
     }
 
     // Find the hub by ID
-    const hub = await Hub.findById(id).lean()
+    const hub = await Hub.findById(id)
 
     if (!hub) {
       return res.status(404).json({
@@ -54,6 +71,9 @@ router.patch('/:id', async function (req, res) {
     // Toggle isOperational between true and false
     hub.isOperational = !hub.isOperational
     await hub.save()
+
+    // Invalidate hub cache so next GET is a MISS
+    cache.del('hubs:all')
 
     return res.json({
       success: true,

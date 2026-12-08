@@ -8,6 +8,7 @@ const Customer = require('../models/Customer.js')
 const Hub = require('../models/Hub.js')
 const jwt = require('jsonwebtoken')
 const dotenv = require('dotenv')
+const parcelEventEmitter = require('../events/parcelEvents.js')
 
 dotenv.config()
 
@@ -79,6 +80,20 @@ const bookParcel = async function (req, res) {
 
     await newParcel.save()
 
+    // Get customer email for notification (reuse already-declared customer)
+    const customerEmail = customer.email
+
+    // Emit parcel-booked event asynchronously (do not await)
+    // This will trigger the notification listener, but the HTTP response
+    // will be sent immediately without waiting for the notification
+    if (customerEmail) {
+      parcelEventEmitter.emit('parcel-booked', {
+        trackingId,
+        destinationCity,
+        customerEmail,
+      })
+    }
+
     return res.status(201).json({
       success: true,
       message: 'Parcel booked successfully',
@@ -130,6 +145,35 @@ const getMyParcels = async function (req, res) {
   }
 }
 
+/** Find a parcel by tracking ID for agent status updates. */
+const getParcelByTrackingId = async function (req, res) {
+  try {
+    const trackingId = String(req.params.trackingId || '').trim()
+    const parcel = await Parcel.findOne({ trackingId })
+      .populate('originHubId', 'name city')
+      .lean()
+
+    if (!parcel) {
+      return res.status(404).json({
+        success: false,
+        message: 'No parcel found with that tracking ID.',
+      })
+    }
+
+    return res.json({
+      success: true,
+      message: 'Parcel retrieved successfully.',
+      data: parcel,
+    })
+  } catch (error) {
+    console.error('Find parcel by tracking ID error:', error.message)
+    return res.status(500).json({
+      success: false,
+      message: 'Server error while looking up the parcel.',
+    })
+  }
+}
+
 /**
  * 7. CANCEL OWN PARCEL
  * PATCH /api/v1/parcels/:id/cancel
@@ -141,7 +185,7 @@ const cancelParcel = async function (req, res) {
     const customerId = req.user.id
 
     // Find the parcel by MongoDB ID
-    const parcel = await Parcel.findById(id).lean()
+    const parcel = await Parcel.findById(id)
 
     if (!parcel) {
       return res.status(404).json({
@@ -197,7 +241,7 @@ const updateParcelStatus = async function (req, res) {
     const userRole = req.user.role
 
     // Find the parcel by MongoDB ID
-    const parcel = await Parcel.findById(id).lean()
+    const parcel = await Parcel.findById(id)
 
     if (!parcel) {
       return res.status(404).json({
@@ -255,4 +299,10 @@ const updateParcelStatus = async function (req, res) {
   }
 }
 
-module.exports = { bookParcel, getMyParcels, cancelParcel, updateParcelStatus }
+module.exports = {
+  bookParcel,
+  getMyParcels,
+  getParcelByTrackingId,
+  cancelParcel,
+  updateParcelStatus,
+}

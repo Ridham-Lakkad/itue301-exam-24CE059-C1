@@ -383,3 +383,82 @@ npm run seed
 - Build completes with zero errors
 - Do not expose real MongoDB credentials in README or commit them to Git
 - Task 3 and Task 4 will be committed together after review
+
+## Task 5 — Node-cache, EventEmitter, Notification & Scaling
+
+### 1. Node-cache implementation
+
+- **Package**: `node-cache` (installed in backend).
+- **Shared singleton**: `backend/config/cache.js` — `NodeCache({ stdTTL: 60, checkperiod: 120 })`.
+- **Cache key**: `hubs:all`.
+- **TTL**: exactly 60 seconds.
+- **GET /api/v1/hubs**:
+  - Cache HIT: returns cached hubs with response message `"from cache"`.
+  - Cache MISS: fetches from MongoDB, stores in cache, returns `"from MongoDB"`.
+- **PATCH /api/v1/hubs/:id**: invalidates cache via `cache.del('hubs:all')`, so the next GET is guaranteed MISS.
+- **Cache config**: `backend/config/cache.js`.
+
+### 2. Performance measurement
+
+Preserved existing `requestLogger` middleware using `res.on('finish')`. Response times for MISS and HIT requests are recorded in the table below. **Times are placeholders — manual Postman testing required** to populate actual values.
+
+| Test | Cache | Response Time (ms) |
+|---|---|---|
+| 1 | MISS | placeholder |
+| 2 | MISS | placeholder |
+| 3 | MISS | placeholder |
+| Average | MISS | placeholder |
+| 1 | HIT | placeholder |
+| 2 | HIT | placeholder |
+| 3 | HIT | placeholder |
+| Average | HIT | placeholder |
+
+### 3. Custom EventEmitter
+
+- **File**: `backend/events/parcelEvents.js`.
+- **Class**: extends Node.js `EventEmitter`.
+- **Exports**: one shared instance (`parcelEventEmitter`).
+- **Usage**: import and `emit('parcel-booked', ...)` anywhere in the backend; listeners can subscribe to receive notifications.
+
+### 4. Notification listener
+
+- **File**: `backend/listeners/notificationListener.js`.
+- **Import**: the shared event instance from `backend/events/parcelEvents.js`.
+- **Listens for**: `parcel-booked`.
+- **Receives**: `trackingId`, `destinationCity`, `customerEmail`.
+- **Asynchronous delay**: 2-second `setTimeout` inside listener.
+- **Logs**: `[NOTIFY] start [timestamp]` at the beginning, `[NOTIFY] done [timestamp]` after the delay.
+- **Error handling**: `try / catch` around listener code — errors cannot crash the server.
+- **Registration**: `require('./listeners/notificationListener')` registered exactly once in `server.js` (after routes are mounted). Not registered inside controllers.
+
+### 5. Connect event to parcel booking
+
+- **Modified**: `backend/controllers/parcelController.js`, `bookParcel` function.
+- **After saving parcel**: gets customer email via `Customer.findById(customerId).select('email')`.
+- **Emits**: `parcel-booked` with `{ trackingId, destinationCity, customerEmail }` — **without awaiting**.
+- **HTTP 201 response**: sent immediately after emit, before the 2-second notification completes.
+- **Expected console order**:
+  ```
+  [NOTIFY] start <timestamp>
+  [POST] /api/v1/parcels 201 <response time>
+  [NOTIFY] done <timestamp>
+  ```
+
+### 6. Scaling analysis
+
+- Local `node-cache` is in-process — three backend instances each have their own separate cache; a hub updated on one instance will not be reflected in the other two's caches.
+- In-process `EventEmitter` cannot communicate between different backend instances — only the instance that emits the event will trigger its local listeners.
+- **For scaling**: use a shared Redis cache (e.g., `redis-cli SET nx`) for cache consistency across instances, and use Redis Streams or RabbitMQ for distributed notification events so all instances receive `parcel-booked` events.
+- **Stateless backend instances** improve scaling: no shared memory, no sticky sessions; cache and message broker become the coordination point.
+
+### Screenshot Checklist (manual verification)
+
+- [ ] GET /api/v1/hubs returns X-Cache: MISS (first request)
+- [ ] Subsequent GET /api/v1/hubs returns X-Cache: HIT
+- [ ] PATCH /api/v1/hubs/:id invalidates cache
+- [ ] Next GET /api/v1/hubs returns X-Cache: MISS
+- [ ] Parcel POST /api/v1/parcels returns 201
+- [ ] Console shows `[NOTIFY] start` before `[NOTIFY] done`
+- [ ] `[POST] /api/v1/parcels 201` log appears between start and done
+- [ ] `npm run build` succeeds (frontend)
+- [ ] `npm run seed` succeeds (backend)

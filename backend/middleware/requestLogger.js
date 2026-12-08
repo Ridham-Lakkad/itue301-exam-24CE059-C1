@@ -1,29 +1,12 @@
-/**
- * Global request logger middleware.
- * Logs method, path, status code, and response time for every request.
- * Uses res.on('finish') to capture the complete response cycle.
- */
-
+/** Log each request after its response has finished. */
 const requestLogger = (req, res, next) => {
-  const startTime = process.hrtime.bigint()
+  const startedAt = process.hrtime.bigint()
 
-  // Capture the original finish method
-  const originalFinish = res.finish
-
-  res.finish = function () {
-    const endTime = process.hrtime.bigint()
-    const responseTimeMs = Number(endTime - startTime)
-
-    const method = req.method
+  res.on('finish', () => {
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000
     const path = req.originalUrl || req.url
-    const status = res.statusCode
-
-    console.log(
-      `[${method}] ${path} [${status}] [${responseTimeMs} ms]`
-    )
-
-    return originalFinish.apply(this, arguments)
-  }
+    console.log(`[${req.method}] ${path} [${res.statusCode}] [${elapsedMs.toFixed(2)} ms]`)
+  })
 
   next()
 }
