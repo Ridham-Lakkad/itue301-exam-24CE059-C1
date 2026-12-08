@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-SwiftParcel is a courier booking and tracking system built with React, Vite, and React Router. This is the frontend portion of the ITUE301 practical examination at CHARUSAT.
+SwiftParcel is a courier booking and tracking system built with React, Vite, Express, and MongoDB. This repository contains both the frontend and backend source code for the ITUE301 practical examination at CHARUSAT.
 
 ## Frontend Setup
 
@@ -34,13 +34,12 @@ npm run dev
 
 The app will be available at `http://localhost:5173`.
 
-### Build for Production
+### Correct Startup Commands
 
-```bash
-npm run build
-```
-
-Produces a production build in the `dist/` folder.
+- **Frontend**: `cd frontend && npm run dev` — starts Vite dev server at http://localhost:5173
+- **Backend**: `cd backend && npm run start` — starts Express server at http://localhost:5000
+- **Both together**: Start the backend first, then the frontend in separate terminal windows
+- **Seed database**: `cd backend && npm run seed` — seed hub records into MongoDB Atlas
 
 ## VITE_API_URL Configuration
 
@@ -48,9 +47,16 @@ All API requests base their URL on the `VITE_API_URL` environment variable.
 
 - Create a `.env` file in the `frontend` root directory
 - Add: `VITE_API_URL=http://localhost:5000`
-- The default default is `http://localhost:5000` if the variable is not set
+- The default is `http://localhost:5000` if the variable is not set
 
 See `.env.example` for the expected format.
+
+## Backend API Configuration
+
+- Base URL: `http://localhost:5000/api/v1`
+- CORS: Permits the Vite frontend origin
+- API base URL configured in `frontend/src/utils/api.js` via `VITE_API_URL`
+- API utility provides `get`, `post`, and `patch` methods with Bearer token authorization
 
 ## Task 2 – Lazy Loading Performance
 
@@ -69,50 +75,311 @@ The AgentPanel component is now loaded dynamically using `React.lazy()` and `Sus
 
 All API calls use the `VITE_API_URL` base URL (`http://localhost:5000`). The `api.js` utility module provides `get`, `post`, and `patch` methods with Bearer token authorization and JSON error handling.
 
-## Important Notes
+## MongoDB Atlas Configuration
 
-- No TypeScript — plain JavaScript/JSX throughout
-- No fake API responses or hardcoded JWT tokens
-- Authentication backend to be implemented in Task 3
-- Agent accounts will be created directly in MongoDB with role `agent`
-- Build completes with zero errors and zero warnings
+### Connection
 
-## Screenshot Evidence Checklist (Task 2)
+The backend connects to MongoDB Atlas using the `MONGO_URI` environment variable stored in `backend/.env`. The URI format is:
 
-1. **Build terminal output showing separate AgentPanel chunk**:
-   - Run `npm run build` and capture the output showing `assets/AgentPanel-*.js` chunk generation
+```
+mongodb+srv://<username>:<password>@cluster0.example.mongodb.net/swiftparcel?retryWrites=true&w=majority
+```
 
-2. **Browser DevTools Network tab with Slow 3G enabled**:
-   - Open Chrome DevTools → Network tab
-   - Select "Slow 3G" from the throttling dropdown
-   - Navigate to `http://localhost:5173/agent`
-   - Capture the Network tab showing the AgentPanel chunk being downloaded
+### Important
 
-3. **Network evidence showing AgentPanel chunk downloading only when /agent is opened**:
-   - Compare two Network tab captures:
-     - First: root URL `http://localhost:5173/` (no AgentPanel chunk)
-     - Second: `/agent` route (AgentPanel chunk appears in the list)
+- **Never commit or expose the actual `.env` file containing real credentials**
+- The `.env.example` file only contains `VITE_API_URL` — it does not include MongoDB credentials
+- The `backend/.env` file must exist with a valid `MONGO_URI` for the backend to connect
+- Mongoose options `useNewUrlParser: true` and `useUnifiedTopology: true` are used for connection stability
 
-## Testing Checklist (Task 2)
+### Backend .env Example (do not commit to Git)
 
-1. Login form calls the correct API endpoint (POST /api/v1/auth/login)
-2. Registration form calls the correct API endpoint (POST /api/v1/auth/register)
-3. AuthContext receives token, customer and role on successful login
-4. MyParcels fetch includes the Bearer token authorization header
-5. Loading, error and success states work correctly in MyParcelsPage
-6. HTTP 401 logs out and redirects to /
-7. Status filtering works without making another API request
-8. Cancel uses MongoDB parcel ID and updates state without refetching
-9. Booking sends originHubId, destinationCity, weightKg and serviceType
-10. Tracking ID is displayed after successful booking
-11. AgentPanel is lazy-loaded (separate chunk in production build)
-12. Agent role restriction still works (/agent requires role === 'agent')
-13. Build completes without errors
+```
+PORT=5000
+MONGO_URI=mongodb+srv://username:password@cluster0.example.mongodb.net/swiftparcel
+JWT_SECRET=your_jwt_secret_key
+```
+
+## Customer Schema Validation
+
+**File**: `backend/models/Customer.js`
+
+| Field | Requirements |
+|-------|--------------|
+| `name` | Required String, max 50 characters |
+| `email` | Required, unique, lowercase String, max 100 characters |
+| `password` | Required String, `select: false` (not returned in API responses) |
+| `phone` | Required String, max 15 characters |
+| `role` | Enum: `customer`, `agent`, `admin`; default: `customer`; assigned by backend, never from public input |
+
+**Schema options**: `{ timestamps: true }` — Creates `createdAt` and `updatedAt` fields automatically.
+
+**Index**: Unique index on `email` field for faster uniqueness checks.
+
+**Validation examples**:
+- Missing required fields → 400 error with message listing all missing fields
+- Duplicate email → 409 Conflict error
+- Invalid email format → 400 validation error
+
+## Hub Schema Validation
+
+**File**: `backend/models/Hub.js`
+
+| Field | Requirements |
+|-------|--------------|
+| `name` | Required String, max 100 characters |
+| `city` | Required String |
+| `pincode` | Required String, **must match exactly 6 digits** (`/^\d{6}$/`) |
+| `isOperational` | Boolean, default: `true` |
+
+**Schema options**: `{ timestamps: true }` — Creates `createdAt` and `updatedAt` fields automatically.
+
+**Index**: Index on `city` field for faster hub searches.
+
+**Validation examples**:
+- Pincode with fewer/more than 6 digits → 400 validation error
+- Missing required fields → 400 error
+- Hub not found → 404 error
+
+## Parcel Schema Validation
+
+**File**: `backend/models/Parcel.js`
+
+| Field | Requirements |
+|-------|--------------|
+| `trackingId` | Required String, unique, indexed |
+| `customerId` | Required ObjectId reference to Customer |
+| `originHubId` | Required ObjectId reference to Hub |
+| `destinationCity` | Required String |
+| `weightKg` | Required Number, minimum 0.1, maximum 30 |
+| `serviceType` | Enum: `standard`/`express`; default: `standard` |
+| `charge` | Number, minimum 0 (calculated server-side, not from frontend) |
+| `status` | Enum: `booked`/`in-transit`/`out-for-delivery`/`delivered`/`cancelled`; default: `booked` |
+
+**Schema options**: `{ timestamps: true }` — Creates `createdAt` and `updatedAt` fields automatically.
+
+**Compound index**: `{ customerId: 1, createdAt: -1 }` — Optimizes queries for fetching a customer's parcels sorted by newest first.
+
+**Index**: Unique index on `trackingId` field.
+
+**Validation examples**:
+- Weight outside 0.1–30 range → 400 validation error
+- Invalid originHubId → 400 error ("Invalid origin hub ID. Hub does not exist.")
+- Invalid status transition → 400 error with details about allowed flow
+
+## Timestamp Explanation
+
+The `{ timestamps: true }` option in Mongoose schema options automatically adds two fields to the document:
+
+- `createdAt`: Automatically set to the current date/time when the document is first created
+- `updatedAt`: Automatically set to the current date/time every time the document is saved
+
+These fields are managed by Mongoose — they are set on save/insert and should not be manually provided in request bodies. The `createdAt` field is used with the compound index for sorting parcels by creation date.
+
+## Compound Index Explanation
+
+The compound index `{ customerId: 1, createdAt: -1 }` on the Parcel collection optimizes two common query patterns:
+
+1. **`customerId: 1`** — Indexes the `customerId` field in ascending order, speeding up queries that filter parcels by customer ID (e.g., `Parcel.find({ customerId: ... })`).
+
+2. **`createdAt: -1`** — Indexes the `createdAt` field in descending order, enabling efficient sorting by newest first.
+
+**Combined effect**: When querying `Parcel.find({ customerId: userId }).sort({ createdAt: -1 })`, Mongoose can use this single compound index to both filter by customer and sort by creation date, without needing a separate sort step. This is more efficient than having separate indexes for `customerId` and `createdAt`.
+
+## Hub Seeding Instructions
+
+### Seed Script
+
+A seed script is available to populate the Hub collection with initial data. The script is idempotent — running it multiple times will not create duplicate hubs.
+
+**File**: `backend/scripts/seedHubs.js`
+
+**Usage**:
+
+```bash
+cd backend
+npm run seed
+```
+
+**What it does**:
+
+1. Connects to MongoDB using the `MONGO_URI` from the environment
+2. Inserts or updates three hub records (idempotent via `findOneAndUpdate` with upsert):
+   - Ahmedabad Central Hub (Ahmedabad, 380001, operational)
+   - Anand Hub (Anand, 388001, operational)
+   - Inactive Test Hub (Vadodara, 390001, non-operational)
+3. Closes the database connection after completion
+4. Logs success/failure messages for each hub
+
+**Seed data**:
+
+| Hub Name | City | Pincode | Operational |
+|----------|------|---------|-------------|
+| Ahmedabad Central Hub | Ahmedabad | 380001 | true |
+| Anand Hub | Anand | 388001 | true |
+| Inactive Test Hub | Vadodara | 390001 | false |
+
+## Example Validation Error Response
+
+When a Mongoose validation error occurs, the API returns:
+
+```json
+{
+  "success": false,
+  "message": "Validations failed, name: Customer name is required., email: Email is required.",
+  "errors": [
+    "Customer name is required.",
+    "Email is required."
+  ]
+}
+```
+
+The `message` field provides a comma-joined summary, and the `errors` array contains individual error messages for each invalid field.
+
+## Example Duplicate-Key Error Response
+
+When a duplicate key error occurs (e.g., registering with an already-registered email), the API returns:
+
+```json
+{
+  "success": false,
+  "message": "Duplicate field value entered. Please use a different value.",
+  "errors": [
+    "Duplicate field value entered. Please use a different value."
+  ]
+}
+```
+
+The 409 status code indicates a conflict, and the user should provide a different value (e.g., a different email address).
+
+## Blank Page Root Cause and Fix
+
+### Root Cause
+
+The blank webpage issue had two actual causes:
+
+1. **`useState(readStoredAuth)` passing function reference instead of calling it** in `frontend/src/context/AuthContext.jsx` (line 40):
+   - `useState(readStoredAuth)` passed the function `readStoredAuth` itself as the initial state, rather than calling `readStoredAuth()` to get the return value
+   - This made `auth` equal to the function reference, causing `auth.customer`, `auth.token`, and `auth.role` to all be `undefined`
+   - Consequently, `ProtectedRoute` always redirected to `/` because `!token` evaluated to `true`
+   - The `NavBar` session panel failed to render properly
+
+2. **Import path mismatch** in frontend pages:
+   - Files import `../utils/api.jsx` but the actual file is `../utils/api.js`
+   - This could cause module resolution errors depending on the bundler configuration
+
+### Exact Fix
+
+1. **Changed** `useState(readStoredAuth)` **to** `useState(readStoredAuth())` in `frontend/src/context/AuthContext.jsx`:
+   - Now `auth` is the object returned by `readStoredAuth()`: `{ customer: ..., token: ..., role: ... }`
+   - `token` is properly `null` or the actual token, not `undefined` from a function reference
+   - `ProtectedRoute` correctly checks `!token` and only redirects when no session exists
+   - `NavBar` correctly renders the session panel when the user is logged in
+
+2. **Fixed import paths** in four frontend pages:
+   - `LoginPage.jsx`: `../utils/api.jsx` → `../utils/api`
+   - `RegisterPage.jsx`: `../utils/api.jsx` → `../utils/api`
+   - `BookParcelPage.jsx`: `../utils/api.jsx` → `../utils/api`
+   - `MyParcelsPage.jsx`: `../utils/api.jsx` → `../utils/api`
+
+### Frontend Requirements After Fix
+
+- Opening `http://localhost:5173/` correctly renders the `LoginPage`
+- All routes work: `/`, `/register`, `/book`, `/my-parcels`, `/agent`
+- Authentication and role protection are preserved
+- If the backend is unavailable, Login and Registration pages still render
+- API errors show understandable messages (via `notice` state) instead of blank screens
+
+## Error Response Formats
+
+### Validation Error (400)
+
+```json
+{
+  "success": false,
+  "message": "Validations failed, name: Customer name is required., email: Email is required.",
+  "errors": [
+    "Customer name is required.",
+    "Email is required."
+  ]
+}
+```
+
+### Duplicate Key Error (409)
+
+```json
+{
+  "success": false,
+  "message": "Duplicate field value entered. Please use a different value.",
+  "errors": [
+    "Duplicate field value entered. Please use a different value."
+  ]
+}
+```
+
+### Cast Error (400)
+
+```json
+{
+  "success": false,
+  "message": "Invalid ID format.",
+  "errors": [
+    "Invalid ID format."
+  ]
+}
+```
+
+### Unauthorized (401)
+
+```json
+{
+  "success": false,
+  "message": "Invalid token.",
+  "errors": [
+    "Invalid token."
+  ]
+}
+```
+
+### Server Error (500)
+
+```json
+{
+  "success": false,
+  "message": "Internal Server Error.",
+  "errors": []
+}
+```
 
 ## Commands
 
 ```bash
-npm install        # install dependencies
-npm run dev        # start Vite dev server at http://localhost:5173
-npm run build      # build for production
+# Install dependencies (run in both frontend and backend directories)
+npm install
+
+# Start backend server (backend directory)
+cd backend
+npm run start
+
+# Start frontend dev server (frontend directory)
+cd frontend
+npm run dev
+
+# Build frontend for production (frontend directory)
+cd frontend
+npm run build
+
+# Seed database with hub records (backend directory)
+cd backend
+npm run seed
 ```
+
+## Important Notes
+
+- No TypeScript — plain JavaScript/JSX throughout
+- No fake API responses or hardcoded JWT tokens
+- Authentication backend implemented in Task 3
+- Agent accounts created directly in MongoDB with role `agent`
+- Build completes with zero errors
+- Do not expose real MongoDB credentials in README or commit them to Git
+- Task 3 and Task 4 will be committed together after review

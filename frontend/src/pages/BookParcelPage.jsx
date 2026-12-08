@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useNavigate } from 'react-router-dom'
-import { getHubs, bookParcel } from '../utils/api.jsx'
+import { getHubs, bookParcel } from '../utils/api'
 import { formatCurrency } from '../utils/formatCurrency.jsx'
 import ParcelCard from '../components/ParcelCard.jsx'
 

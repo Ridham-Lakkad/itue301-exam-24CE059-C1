@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { getMyParcels, patch } from '../utils/api.jsx'
+import { getMyParcels, patch } from '../utils/api'
 import { useNavigate } from 'react-router-dom'
 import ParcelCard from '../components/ParcelCard.jsx'
 
