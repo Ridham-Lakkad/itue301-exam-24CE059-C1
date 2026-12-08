@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext.jsx'
+import { post } from '../utils/api.jsx'
 
 const INITIAL_FORM = {
   email: '',
@@ -10,6 +12,10 @@ export default function LoginPage() {
   const [form, setForm] = useState(INITIAL_FORM)
   const [errors, setErrors] = useState({})
   const [notice, setNotice] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const navigate = useNavigate()
+  const { login, logout } = useAuth()
 
   function handleChange(event) {
     const { name, value } = event.target
@@ -41,12 +47,39 @@ export default function LoginPage() {
       return
     }
 
-    // Task 2 will call the real login API and then:
-    // login({ customer: response.customer, token: response.token, role: response.role })
-    // and redirect the user based on their role.
-    setNotice(
-      'Login is not connected yet. The authentication API will be added in Task 2.',
-    )
+    setIsSubmitting(true)
+    setNotice('')
+
+    // Call the API
+    post('/api/v1/auth/login', {
+      email: form.email,
+      password: form.password,
+    })
+      .then((data) => {
+        if (data.success && data.data && data.data.token && data.data.customer) {
+          // Store auth data via context
+          login({
+            customer: data.data.customer,
+            token: data.data.token,
+            role: data.data.role,
+          })
+          navigate('/my-parcels')
+        } else {
+          // Show actual error message from API
+          setNotice(
+            data.message || 'Login failed. Please check your credentials.'
+          )
+        }
+      })
+      .catch((err) => {
+        // Network error or unsuccessful HTTP response
+        setNotice(
+          err.message || 'Unable to connect to API. Please try again later.'
+        )
+      })
+      .finally(() => {
+        setIsSubmitting(false)
+      })
   }
 
   return (
@@ -129,8 +162,8 @@ export default function LoginPage() {
             </p>
           )}
 
-          <button type="submit" className="btn btn-primary btn-block">
-            Login
+          <button type="submit" className="btn btn-primary btn-block" disabled={isSubmitting}>
+            {isSubmitting ? 'Logging in...' : 'Login'}
           </button>
         </form>
 

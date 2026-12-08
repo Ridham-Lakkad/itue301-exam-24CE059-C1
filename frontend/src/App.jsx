@@ -1,11 +1,14 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import NavBar from './components/NavBar.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
-import AgentPanel from './pages/AgentPanel.jsx'
-import BookParcelPage from './pages/BookParcelPage.jsx'
-import LoginPage from './pages/LoginPage.jsx'
-import MyParcelsPage from './pages/MyParcelsPage.jsx'
-import RegisterPage from './pages/RegisterPage.jsx'
+import './index.css'
+
+/**
+ * Lazy-loaded AgentPanel.
+ * Using React.lazy() so it does NOT participate in the initial main bundle.
+ * It will only download when the /agent route is opened.
+ */
+const AgentPanel = lazy(() => import('./pages/AgentPanel.jsx'))
 
 function App() {
   return (
@@ -41,7 +44,9 @@ function App() {
             path="/agent"
             element={
               <ProtectedRoute requiredRole="agent">
-                <AgentPanel />
+                <Suspense fallback="Loading agent tools…">
+                  <AgentPanel />
+                </Suspense>
               </ProtectedRoute>
             }
           />

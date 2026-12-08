@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext.jsx'
+import { post } from '../utils/api.jsx'
 
 export default function RegisterPage() {
   const [form, setForm] = useState({
@@ -12,6 +14,10 @@ export default function RegisterPage() {
 
   const [errors, setErrors] = useState({})
   const [notice, setNotice] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const navigate = useNavigate()
+  const { login } = useAuth()
 
   function handleChange(event) {
     const { name, value } = event.target
@@ -67,11 +73,46 @@ export default function RegisterPage() {
       return
     }
 
-    // All validation passed — form is ready for POST /api/v1/auth/register
-    // The API must always assign role: "customer"
-    setNotice(
-      'Registration successful! You can now log in with your credentials.',
-    )
+    // Prepare body: never send role supplied by public user
+    // Backend will always assign role: "customer"
+    const body = {
+      name: form.fullName,
+      email: form.email,
+      phone: form.phone,
+      password: form.password,
+    }
+
+    setIsSubmitting(true)
+    setNotice('')
+
+    // Call the API
+    post('/api/v1/auth/register', body)
+      .then((data) => {
+        if (data.success && data.data) {
+          // Note: registration API may or may not return a token.
+          // If it does, log in; otherwise just navigate to login.
+          if (data.data.token) {
+            login({
+              customer: data.data.customer,
+              token: data.data.token,
+              role: data.data.role,
+            })
+          }
+          navigate('/login')
+        } else {
+          // Show actual error message from API
+          setNotice(data.message || 'Registration failed. Please try again.')
+        }
+      })
+      .catch((err) => {
+        // Network error or unsuccessful HTTP response
+        setNotice(
+          err.message || 'Unable to connect to API. Please try again later.'
+        )
+      })
+      .finally(() => {
+        setIsSubmitting(false)
+      })
   }
 
   return (
@@ -200,8 +241,8 @@ export default function RegisterPage() {
             </p>
           )}
 
-          <button type="submit" className="btn btn-primary btn-block">
-            Register
+          <button type="submit" className="btn btn-primary btn-block" disabled={isSubmitting}>
+            {isSubmitting ? 'Registering...' : 'Register'}
           </button>
         </form>
 

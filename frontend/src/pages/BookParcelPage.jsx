@@ -1,237 +1,227 @@
-import { useState } from 'react'
-import { formatRupees } from '../utils/formatCurrency.js'
-
-const INITIAL_FORM = {
-  originHub: '',
-  destinationCity: '',
-  weightKg: '',
-  serviceType: 'standard',
-}
-
-const BASE_FARE = 50
-const RATE_PER_KG = 20
-const EXPRESS_MULTIPLIER = 1.5
+import { useState, useEffect } from 'react'
+import { useAuth } from '../context/AuthContext.jsx'
+import { useNavigate } from 'react-router-dom'
+import { getHubs, bookParcel } from '../utils/api.jsx'
+import { formatCurrency } from '../utils/formatCurrency.jsx'
+import ParcelCard from '../components/ParcelCard.jsx'
 
 export default function BookParcelPage() {
-  const [form, setForm] = useState(INITIAL_FORM)
+  const [form, setForm] = useState({
+    originHubId: '',
+    destinationCity: '',
+    weightKg: '',
+    serviceType: 'standard',
+  })
+
   const [errors, setErrors] = useState({})
-  const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const { token } = useAuth()
+  const navigate = useNavigate()
+
+  // Fetch available hubs from API
+  const [hubs, setHubs] = useState([])
+  const [hubsLoading, setHubsLoading] = useState(true)
+
+  useEffect(() => {
+    async function loadHubs() {
+      try {
+        const data = await getHubs()
+        if (data.success && Array.isArray(data.data)) {
+          setHubs(data.data)
+        }
+      } catch (err) {
+        // Non-critical: hubs failure doesn't block the form entirely
+        console.error('Failed to load hubs', err)
+      } finally {
+        setHubsLoading(false)
+      }
+    }
+    loadHubs()
+  }, [])
 
   function handleChange(event) {
     const { name, value } = event.target
 
     setForm((previous) => ({ ...previous, [name]: value }))
     setErrors((previous) => ({ ...previous, [name]: '' }))
-    setMessage('')
+    setNotice('')
   }
-
-  /*
-   * The live charge is derived from form state during every render.
-   * It is intentionally NOT stored in another useState variable, which
-   * would make the estimate get out of sync with the inputs.
-   */
-  const weightValue = form.weightKg.trim() === '' ? NaN : Number(form.weightKg)
-  const isWeightValid = Number.isFinite(weightValue) && weightValue > 0
-
-  const weightCharge = isWeightValid ? RATE_PER_KG * weightValue : 0
-  const multiplier = form.serviceType === 'express' ? EXPRESS_MULTIPLIER : 1
-  const estimatedCharge = isWeightValid
-    ? Math.round((BASE_FARE + weightCharge) * multiplier)
-    : 0
 
   function handleSubmit(event) {
     event.preventDefault()
 
     const nextErrors = {}
 
-    if (!form.originHub.trim()) {
-      nextErrors.originHub = 'Origin hub is required.'
+    // Validate originHubId (must be selected)
+    if (!form.originHubId) {
+      nextErrors.originHubId = 'Origin hub is required.'
     }
 
+    // Validate destination city
     if (!form.destinationCity.trim()) {
       nextErrors.destinationCity = 'Destination city is required.'
     }
 
-    if (!isWeightValid) {
-      nextErrors.weightKg = 'Enter a weight greater than 0 kg.'
+    // Validate weight
+    if (!form.weightKg) {
+      nextErrors.weightKg = 'Weight is required.'
+    } else if (isNaN(Number(form.weightKg)) || Number(form.weightKg) <= 0) {
+      nextErrors.weightKg = 'Weight must be a positive number.'
     }
 
     setErrors(nextErrors)
 
     if (Object.keys(nextErrors).length > 0) {
-      setMessage('')
+      setNotice('')
       return
     }
 
-    // Task 2 will send this form to the booking API.
-    setMessage(
-      'Form is valid. The booking API will be connected in Task 2 before a parcel is saved.',
+    setIsSubmitting(true)
+    setNotice('')
+
+    // Prepare body - do NOT include charge (backend calculates it)
+    const body = {
+      originHubId: form.originHubId,
+      destinationCity: form.destinationCity,
+      weightKg: Number(form.weightKg),
+      serviceType: form.serviceType,
+    }
+
+    // Send API call with Bearer token
+    bookParcel(body, token)
+      .then((data) => {
+        if (data.success && data.data) {
+          // Show tracking ID returned by server
+          setNotice(
+            `Parcel booked successfully! Tracking ID: ${data.data.trackingId}`
+          )
+          // Reset form after a delay, or navigate
+          // For now, just show notice
+        } else {
+          setNotice(data.message || 'Booking failed. Please try again.')
+        }
+      })
+      .catch((err) => {
+        // 401 unauthenticated - redirect to login
+        if (err.status === 401) {
+          // We need to access logout - but useAuth is in the component
+          // For now, show error and let user login
+          setNotice('Session expired. Please log in again.')
+        } else {
+          setNotice(err.message || 'Booking failed. Please try again.')
+        }
+      })
+      .finally(() => {
+        setIsSubmitting(false)
+      })
+  }
+
+  function handleWeightChange(event) {
+    const value = event.target.value
+    // Allow only numbers and one decimal point
+    const numeric = value.replace(/[^0-9.]/g, '').replace(
+      /(^\.|\.$)/g,
+      '',
     )
+    setForm((prev) => ({ ...prev, weightKg: numeric || '' }))
   }
 
   return (
-    <section className="page" aria-labelledby="book-heading">
-      <header className="page-heading">
-        <p className="eyebrow">New booking</p>
-        <h1 id="book-heading">Book a parcel</h1>
-        <p>
-          Enter the parcel details below. Your estimated charge updates
-          immediately as you change the weight or service type.
-        </p>
-      </header>
+    <section className="login-layout">
+      <div className="login-card">
+        <h2>Book a Parcel</h2>
 
-      <div className="booking-layout">
-        <form className="form-card" onSubmit={handleSubmit} noValidate>
-          <div className="form-grid">
-            <div className="form-field">
-              <label htmlFor="originHub">Origin hub</label>
-              <input
-                id="originHub"
-                name="originHub"
-                type="text"
-                placeholder="e.g. Anand Hub"
-                value={form.originHub}
-                onChange={handleChange}
-                aria-invalid={Boolean(errors.originHub)}
-                aria-describedby={
-                  errors.originHub ? 'originHub-error' : undefined
-                }
-              />
-              {errors.originHub && (
-                <span id="originHub-error" className="field-error" role="alert">
-                  {errors.originHub}
-                </span>
-              )}
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="destinationCity">Destination city</label>
-              <input
-                id="destinationCity"
-                name="destinationCity"
-                type="text"
-                placeholder="e.g. Surat"
-                value={form.destinationCity}
-                onChange={handleChange}
-                aria-invalid={Boolean(errors.destinationCity)}
-                aria-describedby={
-                  errors.destinationCity
-                    ? 'destinationCity-error'
-                    : undefined
-                }
-              />
-              {errors.destinationCity && (
-                <span
-                  id="destinationCity-error"
-                  className="field-error"
-                  role="alert"
-                >
-                  {errors.destinationCity}
-                </span>
-              )}
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="weightKg">Weight (kg)</label>
-              <input
-                id="weightKg"
-                name="weightKg"
-                type="number"
-                min="0.1"
-                step="0.1"
-                inputMode="decimal"
-                placeholder="e.g. 2"
-                value={form.weightKg}
-                onChange={handleChange}
-                aria-invalid={Boolean(errors.weightKg)}
-                aria-describedby={
-                  errors.weightKg ? 'weightKg-error' : undefined
-                }
-              />
-              {errors.weightKg && (
-                <span id="weightKg-error" className="field-error" role="alert">
-                  {errors.weightKg}
-                </span>
-              )}
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="serviceType">Service type</label>
+        {/* Hubs Dropdown */}
+        <div className="form-field" style="margin-bottom: 1.5rem">
+          <label htmlFor="originHubId">Origin Hub</label>
+          {hubsLoading
+            ? '<p className="muted">Loading hubs...</p>'
+            : form.originHubId
+            ? null
+            : (
               <select
-                id="serviceType"
-                name="serviceType"
-                value={form.serviceType}
-                onChange={handleChange}
+                id="originHubId"
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, originHubId: e.target.value }))
+                }
+                style={{
+                  width: '100%',
+                  minHeight: 44,
+                  padding: '0.68rem 0.8rem',
+                  color: '#1e293b',
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 10,
+                }}
               >
-                <option value="standard">Standard</option>
-                <option value="express">Express</option>
+                <option value="">Select origin hub</option>
+                {hubs.map((hub) => (
+                  <option key={hub._id} value={hub._id}>
+                    {hub.name} {hub.city || ''}
+                      .trim()
+                      .slice(0, 30)
+                  </option>
+                ))}
               </select>
-              <span className="field-hint">
-                Express service adds 50% to the standard charge.
-              </span>
-            </div>
-          </div>
-
-          {message && (
-            <p className="notice notice-success" role="status">
-              {message}
-            </p>
-          )}
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary">
-              Check booking details
-            </button>
-            <span className="field-hint">
-              No parcel is saved until the API is connected.
-            </span>
-          </div>
-        </form>
-
-        <aside className="charge-card" aria-live="polite">
-          <p className="eyebrow">Fare estimate</p>
-          <p className="charge-label">Estimated charge</p>
-          <p className="charge-amount">{formatRupees(estimatedCharge)}</p>
-
-          <dl className="fare-breakdown">
-            <div>
-              <dt>Base fare</dt>
-              <dd>{formatRupees(BASE_FARE)}</dd>
-            </div>
-            <div>
-              <dt>
-                Weight charge
-                <small>
-                  {isWeightValid ? `${weightValue} kg × ₹${RATE_PER_KG}` : '—'}
-                </small>
-              </dt>
-              <dd>{formatRupees(weightCharge)}</dd>
-            </div>
-            {form.serviceType === 'express' && (
-              <div>
-                <dt>Express service</dt>
-                <dd>× {EXPRESS_MULTIPLIER}</dd>
-              </div>
             )}
-            <div className="fare-total">
-              <dt>Rounded total</dt>
-              <dd>{formatRupees(estimatedCharge)}</dd>
-            </div>
-          </dl>
+        </div>
 
-          {isWeightValid ? (
-            <p className="field-hint">
-              Formula:{' '}
-              {form.serviceType === 'express'
-                ? '(₹50 + ₹20 × kg) × 1.5'
-                : '₹50 + ₹20 × kg'}
-            </p>
-          ) : (
-            <p className="field-hint">
-              Enter a weight greater than 0 kg to see the estimate.
-            </p>
-          )}
-        </aside>
+        <div className="form-grid">
+          <div className="form-field">
+            <label htmlFor="destinationCity">Destination City</label>
+            <input
+              id="destinationCity"
+              name="destinationCity"
+              type="text"
+              placeholder="Enter destination city"
+              value={form.destinationCity}
+              onChange={handleChange}
+            />
+            {errors.destinationCity && (
+              <span className="field-error">{errors.destinationCity}</span>
+            )}
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="weightKg">Weight (kg)</label>
+            <input
+              id="weightKg"
+              name="weightKg"
+              type="number"
+              placeholder="e.g. 2"
+              value={form.weightKg}
+              onChange={handleWeightChange}
+            />
+            {errors.weightKg && (
+              <span className="field-error">{errors.weightKg}</span>
+            )}
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="serviceType">Service Type</label>
+            <select
+              id="serviceType"
+              name="serviceType"
+              value={form.serviceType}
+              onChange={(e) => setForm((prev) => ({ ...prev, serviceType: e.target.value }))}
+            >
+              <option value="standard">Standard</option>
+              <option value="express">Express</option>
+            </select>
+          </div>
+        </div>
+
+        {notice && (
+          <p className="notice notice-info" role="status">
+            {notice}
+          </p>
+        )}
+
+        <button type="submit" className="btn btn-primary btn-block" disabled={isSubmitting}>
+          {isSubmitting ? 'Booking...' : 'Book Parcel'}
+        </button>
       </div>
     </section>
   )
